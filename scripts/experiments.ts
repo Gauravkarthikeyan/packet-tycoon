@@ -1,7 +1,9 @@
 // Reproduces the tables in the README: `npm run experiments`.
 // The simulation is deterministic, so the numbers come out the same every run.
 import { Network } from "../src/sim/network";
+import type { QueueDiscipline } from "../src/sim/types";
 import { DropTail } from "../src/sim/queue";
+import { Red, RED_DEFAULTS } from "../src/sim/red";
 
 // 1000 pkt/s bottleneck, 40 ms RTT -> bandwidth-delay product of 40 packets.
 const base = { rate: 1000, propDelay: 20, ackDelay: 20 };
@@ -136,3 +138,27 @@ for (const [name, player] of callPlayers) {
     `| ${name} | ${net.flowDelayPercentile(CALL, 0.95)} ms | ${pct(net.flowLoss(CALL))} | ${pct(net.utilization)} | ${net.playerDrops} |`,
   );
 }
+
+// RED doing level 2's job automatically: four flows, 120-packet buffer, 20 s.
+console.log("\n## RED vs drop-tail, four flows, 120-packet buffer, 20 s\n");
+console.log("| Queue | p95 queueing delay | Link utilisation | Drops |");
+console.log("|---|---:|---:|---:|");
+const queues: [string, () => QueueDiscipline][] = [
+  ["drop-tail", () => new DropTail(120)],
+  ["RED 15–45, w = 0.02", () => new Red({ capacity: 120, minThreshold: 15, maxThreshold: 45, ...RED_DEFAULTS, maxP: 0.02 })],
+  [
+    "RED 15–45, w = 0.002, no idle correction*",
+    () => new Red({ capacity: 120, minThreshold: 15, maxThreshold: 45, ...RED_DEFAULTS, maxP: 0.02, weight: 0.002, packetsPerMs: 0 }),
+  ],
+  [
+    "RED 15–45, w = 0.002",
+    () => new Red({ capacity: 120, minThreshold: 15, maxThreshold: 45, ...RED_DEFAULTS, maxP: 0.02, weight: 0.002 }),
+  ],
+];
+for (const [name, make] of queues) {
+  const net = new Network({ ...base, queue: make(), flows: 4 });
+  net.run(20_000);
+  const drops = net.flowStats.reduce((a, f) => a + f.drops, 0);
+  console.log(`| ${name} | ${net.delayPercentile(0.95)} ms | ${pct(net.utilization)} | ${drops} |`);
+}
+console.log("\n*packetsPerMs = 0 switches the idle-time correction off.");

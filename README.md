@@ -97,6 +97,37 @@ On the cwnd chart the call doesn't have a window, so it's drawn as rate × RTT:
 the packets it has in flight. That green line climbing while the queue fills is
 what lag looks like.
 
+## RED, and how I broke it
+
+[RED](https://en.wikipedia.org/wiki/Random_early_detection) (Floyd & Jacobson,
+1993) is level 2's lesson as an algorithm: instead of waiting for the buffer to
+overflow and dropping a burst, it drops single arrivals at random as the
+*average* queue length grows, so flows get hit at different moments. It'll
+unlock as a power-up; the queue itself is in [`src/sim/red.ts`](src/sim/red.ts).
+
+| Queue | p95 queueing delay | Link utilisation | Drops |
+|---|---:|---:|---:|
+| drop-tail | 119 ms | 99.5 % | 150 |
+| RED 15–45, w = 0.02 | 28 ms | 97.3 % | 218 |
+| RED 15–45, w = 0.002, no idle correction | 119 ms | 1.9 % | 225 |
+| RED 15–45, w = 0.002 | 31 ms | 97.7 % | 315 |
+
+Same four flows and the same 120-packet buffer as level 2. RED cuts the tail
+delay by 4× for a 2-point utilisation cost, with no clicking.
+
+The third row is my first version. I skipped RED's idle-time correction because
+it looked like a detail, and the link went to **1.9 % utilisation**. With the
+paper's small averaging weight, the average lags far behind the real queue. A
+slow-start burst pushes it over the max threshold, and RED starts dropping
+*every* arrival. The senders back off into timeouts, so arrivals stop. The
+average only updates on arrivals, so it stays high, and the next lonely
+retransmission gets dropped too. The link sat idle for 19 of 20 seconds. The
+correction decays the average for the time the queue sat empty, and it's in
+the paper for exactly this reason. Then I had two more bugs in my version of it:
+the link polls the empty queue every tick and kept re-stamping the idle start,
+and an early-dropped arrival switched the correction off. There's a regression
+test for all of it now.
+
 ## Things I found playing with it
 
 Single Reno flow, 1000 packets/s bottleneck, 40 ms round trip, so the
@@ -176,7 +207,7 @@ The full reasoning is in [DESIGN.md](DESIGN.md).
 ```sh
 npm install
 npm run dev     # play
-npm test        # 40 tests: unit, end-to-end behaviour, and that the levels are winnable
+npm test        # 45 tests: unit, end-to-end behaviour, and that the levels are winnable
 npm run experiments   # regenerate every table in this README
 ```
 
@@ -198,7 +229,8 @@ npm run experiments   # regenerate every table in this README
 - [x] Level 2: four flows, pace your drops
 - [x] Level 3: a video call (constant-bit-rate sender) that needs low delay and no loss
 - [ ] More levels (a bursty download, mixed RTTs)
-- [ ] Power-ups: RED, CoDel, fair queueing
+- [x] RED queue discipline (sim + tests)
+- [ ] Power-ups in the game: RED, CoDel, fair queueing
 - [ ] More senders: CUBIC, BBR-lite (good luck taming that one)
 - [ ] Mixed RTTs, bursty "Windows Update" traffic, a latency-sensitive video-call flow
 
