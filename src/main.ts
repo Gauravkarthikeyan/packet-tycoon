@@ -4,6 +4,7 @@ import { packetAt, queueLayout } from "./layout";
 import { draw, History } from "./render";
 import { Network } from "./sim/network";
 import { DropTail } from "./sim/queue";
+import { redFor } from "./sim/red";
 import "./style.css";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#game")!;
@@ -16,6 +17,7 @@ const controls = {
   speed: $<HTMLInputElement>("speed"),
 };
 const modeSelect = $<HTMLSelectElement>("mode");
+const queueSelect = $<HTMLSelectElement>("queue");
 const hud = $("hud");
 const overlay = {
   root: $("overlay"),
@@ -45,6 +47,16 @@ function fillModeSelect(): void {
 }
 fillModeSelect();
 
+/** RED is a reward: it does automatically what level 2 teaches by hand. */
+function updateQueueLock(): void {
+  const red = queueSelect.querySelector<HTMLOptionElement>('option[value="red"]')!;
+  const unlocked = (best[2] ?? 0) > 0;
+  red.disabled = !unlocked;
+  red.textContent = unlocked ? "RED" : "RED (win level 2)";
+  if (!unlocked && queueSelect.value === "red") queueSelect.value = "droptail";
+}
+updateQueueLock();
+
 function reset(): void {
   level = LEVELS.find((l) => String(l.id) === modeSelect.value);
   if (level) {
@@ -57,7 +69,10 @@ function reset(): void {
       rate: 1000,
       propDelay: 20,
       ackDelay: 20,
-      queue: new DropTail(Number(controls.buffer.value)),
+      queue:
+        queueSelect.value === "red"
+          ? redFor(Number(controls.buffer.value))
+          : new DropTail(Number(controls.buffer.value)),
       flows: Number(controls.flows.value),
     });
     phase = "sandbox";
@@ -67,7 +82,7 @@ function reset(): void {
   hud.hidden = !level;
   document.querySelectorAll<HTMLElement>(".sandbox-only").forEach((el) => {
     el.setAttribute("aria-disabled", String(Boolean(level)));
-    el.querySelector("input")!.disabled = Boolean(level);
+    el.querySelector<HTMLInputElement | HTMLSelectElement>("input, select")!.disabled = Boolean(level);
   });
   for (const [k, el] of Object.entries(controls)) $(`${k}-value`).textContent = el.value;
 }
@@ -138,6 +153,7 @@ function showResult(l: Level, r: Result): void {
   card.append(stars, verdict, table);
   best = recordStars(best, l.id, r.stars);
   fillModeSelect();
+  updateQueueLock();
   const next = LEVELS.find((x) => x.id === l.id + 1);
   const goNext: [string, () => void][] =
     r.passed && next
@@ -207,6 +223,7 @@ function frame(): void {
 modeSelect.addEventListener("change", reset);
 controls.buffer.addEventListener("input", reset);
 controls.flows.addEventListener("input", reset);
+queueSelect.addEventListener("change", reset);
 controls.speed.addEventListener("input", () => {
   $("speed-value").textContent = controls.speed.value;
 });
