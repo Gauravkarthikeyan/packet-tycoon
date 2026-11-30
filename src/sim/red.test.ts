@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Network } from "./network";
 import { DropTail } from "./queue";
-import { Red, RED_DEFAULTS, type RedConfig } from "./red";
+import { Red, RED_DEFAULTS, redFor, type RedConfig } from "./red";
 import type { Packet } from "./types";
 
 const base = { rate: 1000, propDelay: 20, ackDelay: 20 };
@@ -46,5 +46,14 @@ describe("Red", () => {
     const n = new Network({ ...base, queue: red({ weight: 0.002, minThreshold: 10, maxThreshold: 30 }), flows: 4 });
     n.run(20_000);
     expect(n.utilization).toBeGreaterThan(0.9);
+  });
+
+  it("redFor picks thresholds that fit any buffer size", () => {
+    expect(redFor(120).config).toMatchObject({ minThreshold: 15, maxThreshold: 45 });
+    for (const cap of [5, 6, 10, 40, 400]) {
+      const { minThreshold, maxThreshold } = redFor(cap).config;
+      expect(minThreshold).toBeLessThan(maxThreshold);
+      expect(maxThreshold).toBeLessThanOrEqual(cap);
+    }
   });
 });

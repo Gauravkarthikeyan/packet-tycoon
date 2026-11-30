@@ -110,3 +110,14 @@ export class Red implements QueueDiscipline {
     return this.fifo.packets();
   }
 }
+
+/**
+ * Sensible RED settings for a buffer of `capacity` packets: start dropping at
+ * an eighth of the buffer (at least 5 packets), drop everything at three times
+ * that. For 120 packets that's 15–45, the setting the README tables use.
+ */
+export function redFor(capacity: number, seed = RED_DEFAULTS.seed): Red {
+  const minThreshold = Math.max(5, Math.round(capacity / 8));
+  const maxThreshold = Math.min(capacity, minThreshold * 3);
+  return new Red({ capacity, minThreshold: Math.min(minThreshold, maxThreshold - 1), maxThreshold, ...RED_DEFAULTS, maxP: 0.02, seed });
+}
