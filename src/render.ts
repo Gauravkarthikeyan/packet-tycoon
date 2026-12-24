@@ -1,5 +1,6 @@
 import { queueLayout } from "./layout";
 import type { Network } from "./sim/network";
+import { Red } from "./sim/red";
 
 export const FLOW_COLORS = ["#ff6b6b", "#4dabf7", "#51cf66", "#fcc419", "#cc5de8", "#ff922b"];
 
@@ -7,6 +8,7 @@ const BG = "#0f1117";
 const FG = "#e6e6e6";
 const MUTED = "#6b7280";
 const GOAL = "#ff922b";
+const RED_RAMP = "#ff6b6b";
 
 /** Rolling cwnd history per flow, sampled every frame. */
 export class History {
@@ -53,6 +55,25 @@ export function draw(
   });
   ctx.globalAlpha = 1;
   ctx.font = "13px ui-monospace, monospace";
+  if (net.queue instanceof Red) {
+    // RED's ramp as a bar beside the column, brighter where drops get likelier,
+    // and a marker at the average it decides on (not the queue you see).
+    const { minThreshold, maxThreshold } = net.queue.config;
+    const y0 = qBottom - minThreshold * cell;
+    const y1 = qBottom - maxThreshold * cell;
+    const ramp = ctx.createLinearGradient(0, y0, 0, y1);
+    ramp.addColorStop(0, "rgb(255 107 107 / 0.15)");
+    ramp.addColorStop(1, RED_RAMP);
+    ctx.fillStyle = ramp;
+    ctx.fillRect(qx - 9, y1, 4, y0 - y1);
+    const ay = qBottom - Math.min(net.queue.avg, cap) * cell;
+    ctx.fillStyle = FG;
+    ctx.beginPath();
+    ctx.moveTo(qx - 4, ay);
+    ctx.lineTo(qx - 11, ay - 4);
+    ctx.lineTo(qx - 11, ay + 4);
+    ctx.fill();
+  }
   if (goal) {
     const gy = qBottom - goal.packets * cell;
     ctx.strokeStyle = GOAL;
