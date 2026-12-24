@@ -29,6 +29,8 @@ export interface QueueDiscipline {
   readonly capacity: number;
   /** Snapshot for rendering, front of the queue first. */
   packets(): readonly Packet[];
+  /** Disciplines that drop at dequeue (CoDel) hand those packets over here, so losses get counted. */
+  takeDropped?(): Packet[];
 }
 
 /** Anything that sends packets into the network and listens to ACKs. */

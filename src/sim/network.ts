@@ -96,6 +96,7 @@ export class Network {
       this.busyTime += this.txTime;
       this.onLink.push({ at: this.linkFreeAt + this.config.propDelay, pkt });
     }
+    for (const pkt of this.queue.takeDropped?.() ?? []) this.flowStats[pkt.flow]!.drops++;
 
     while (this.onLink.length > 0 && this.onLink[0]!.at <= now) {
       const { pkt } = this.onLink.shift()!;
