@@ -128,6 +128,40 @@ the link polls the empty queue every tick and kept re-stamping the idle start,
 and an early-dropped arrival switched the correction off. There's a regression
 test for all of it now.
 
+## Level 4: Let the algorithm do it
+
+The reward for level 2 is RED, and level 4 is where you stop clicking. Eight
+senders share a 300-packet buffer, and RED does the dropping. Whoever set it up
+was scared of drops: it only starts at 150 packets, so the slowest 5 % of
+packets wait 177 ms. You get three knobs before the run and nothing during it:
+where RED starts dropping, where it drops everything, and how likely a drop is
+at the top of that ramp. Goal: 95 % of packets within 30 ms, with the link at
+least 97 % busy.
+
+![Level 4's brief card with three sliders: start dropping at 5 packets, drop everything at 25, drop chance 2 %](docs/level4.png)
+
+I swept the knobs before picking the goal (8 flows, 300-packet buffer, 20 s,
+same sim as the game):
+
+| Start dropping | Drop everything | Drop chance at the top | p95 delay | Link utilisation |
+|---:|---:|---:|---:|---:|
+| 150 | 300 | 2 % | 177 ms | 99.4 % |
+| 30 | 90 | 2 % | 59 ms | 99.3 % |
+| 10 | 30 | 2 % | 29 ms | 98.8 % |
+| 10 | 50 | 10 % | 25 ms | 97.8 % |
+| **5** | **25** | **2 %** | **24 ms** | **98.6 %** |
+| 10 | 20 | 10 % | 19 ms | 90.2 % |
+| 5 | 10 | 10 % | 12 ms | 83.6 % |
+
+The trap is the bottom of the table. Lower thresholds always mean less delay,
+so it's tempting to slam them down, but with eight flows every early drop
+halves somebody's window, and at 5-10 packets with a 10 % drop chance they
+spend so long backing off that the link is idle one millisecond in six. The
+pass band is narrow: a low ramp and a gentle drop chance. Three stars
+(p95 ≤ 24 ms at ≥ 97 %) means finding that corner. 5 to 25 at 2 % does it: those
+are the settings in the screenshot, and played in the browser they gave 24 ms,
+98.6 % and 549 early drops.
+
 ## Things I found playing with it
 
 Single Reno flow, 1000 packets/s bottleneck, 40 ms round trip, so the
@@ -228,6 +262,7 @@ npm run experiments   # regenerate every table in this README
 - [x] Click packets to drop them; level system with goals, stars and a score screen
 - [x] Level 2: four flows, pace your drops
 - [x] Level 3: a video call (constant-bit-rate sender) that needs low delay and no loss
+- [x] Level 4: tune RED's thresholds instead of clicking
 - [ ] More levels (a bursty download, mixed RTTs)
 - [x] RED queue discipline (sim + tests)
 - [ ] Power-ups in the game: RED, CoDel, fair queueing
