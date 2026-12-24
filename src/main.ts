@@ -1,10 +1,10 @@
-import { evaluate, LEVELS, startLevel, type Level, type Result } from "./game/levels";
+import { evaluate, LEVELS, startLevel, type Level, type RedSettings, type Result } from "./game/levels";
 import { loadBest, recordStars } from "./game/progress";
 import { packetAt, queueLayout } from "./layout";
 import { draw, History } from "./render";
 import { Network } from "./sim/network";
 import { DropTail } from "./sim/queue";
-import { redFor } from "./sim/red";
+import { Red, redFor } from "./sim/red";
 import "./style.css";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#game")!;
@@ -33,6 +33,8 @@ let net: Network;
 let hist: History;
 let level: Level | undefined;
 let phase: Phase = "sandbox";
+/** The RED settings the player last chose, per level, kept across "Try again". */
+const tuned = new Map<number, RedSettings>();
 
 let best = loadBest();
 
@@ -60,7 +62,7 @@ updateQueueLock();
 function reset(): void {
   level = LEVELS.find((l) => String(l.id) === modeSelect.value);
   if (level) {
-    net = startLevel(level);
+    net = startLevel(level, level.red && (tuned.get(level.id) ?? level.red));
     controls.speed.value = String(level.speed);
     phase = "brief";
     showBrief(level);
@@ -89,7 +91,7 @@ function reset(): void {
 
 function showOverlay(title: string, body: string | Node, actions: [string, () => void][]): void {
   overlay.title.textContent = title;
-  overlay.body.replaceChildren(body);
+  overlay.body.replaceChildren(typeof body === "string" ? Object.assign(document.createElement("p"), { textContent: body }) : body);
   overlay.actions.replaceChildren(
     ...actions.map(([label, onClick], i) => {
       const b = document.createElement("button");
@@ -108,15 +110,65 @@ function showBrief(l: Level): void {
   const who = g.flow === undefined ? "packets" : "the call's packets";
   const loss = g.maxLoss === undefined ? "" : `, at most ${g.maxLoss * 100} % of them lost,`;
   const goal = `Goal: 95 % of ${who} wait ≤ ${g.maxP95Delay} ms${loss} and the link stays ≥ ${g.minUtilization * 100} % busy, for ${l.durationMs / 1000} simulated seconds.`;
-  showOverlay(`Level ${l.id}: ${l.title}`, `${l.brief} ${goal}`, [
+  const body = document.createDocumentFragment();
+  body.append(Object.assign(document.createElement("p"), { textContent: `${l.brief} ${goal}` }));
+  if (l.red) body.append(redTuner(l, l.red));
+  showOverlay(`Level ${l.id}: ${l.title}`, body, [
     [
       "Start",
       () => {
+        // Rebuilt so the run uses the settings chosen on this card.
+        if (l.red) net = startLevel(l, tuned.get(l.id) ?? l.red);
+        hist = new History(net.senders.length);
         overlay.root.hidden = true;
         phase = "playing";
       },
     ],
   ]);
+}
+
+/** Three sliders for RED's knobs. The thresholds push each other so min < max always holds. */
+function redTuner(l: Level, start: RedSettings): HTMLFieldSetElement {
+  const s = { ...(tuned.get(l.id) ?? start) };
+  const box = document.createElement("fieldset");
+  box.className = "tune";
+  box.append(Object.assign(document.createElement("legend"), { textContent: "RED settings" }));
+  const slider = (label: string, min: number, max: number, get: () => number, show: (v: number) => string) => {
+    const row = document.createElement("label");
+    const input = Object.assign(document.createElement("input"), { type: "range", min: String(min), max: String(max) });
+    const out = document.createElement("output");
+    row.append(label, input, out);
+    box.append(row);
+    const sync = () => {
+      input.value = String(get());
+      out.textContent = show(get());
+    };
+    return { input, sync };
+  };
+  const pkts = (v: number) => `${v} pkt`;
+  const lo = slider("start dropping at", 1, l.buffer - 1, () => s.minThreshold, pkts);
+  const hi = slider("drop everything at", 2, l.buffer, () => s.maxThreshold, pkts);
+  const p = slider("drop chance at the top", 1, 20, () => Math.round(s.maxP * 100), (v) => `${v} %`);
+  const syncAll = () => {
+    for (const x of [lo, hi, p]) x.sync();
+    tuned.set(l.id, { ...s });
+  };
+  lo.input.addEventListener("input", () => {
+    s.minThreshold = Number(lo.input.value);
+    s.maxThreshold = Math.max(s.maxThreshold, s.minThreshold + 1);
+    syncAll();
+  });
+  hi.input.addEventListener("input", () => {
+    s.maxThreshold = Number(hi.input.value);
+    s.minThreshold = Math.min(s.minThreshold, s.maxThreshold - 1);
+    syncAll();
+  });
+  p.input.addEventListener("input", () => {
+    s.maxP = Number(p.input.value) / 100;
+    syncAll();
+  });
+  syncAll();
+  return box;
 }
 
 function showResult(l: Level, r: Result): void {
@@ -128,7 +180,11 @@ function showResult(l: Level, r: Result): void {
   const verdict = document.createElement("p");
   verdict.textContent = r.passed
     ? "The queue stayed short and the link stayed busy."
-    : r.loss !== undefined && r.loss > l.goal.maxLoss!
+    : l.red
+      ? r.p95Delay > l.goal.maxP95Delay
+        ? "RED let the queue grow too long before it started dropping. Lower the thresholds."
+        : "RED dropped so eagerly that the senders backed off and the link idled. Spread the ramp out, or lower the drop chance."
+      : r.loss !== undefined && r.loss > l.goal.maxLoss!
       ? "You dropped the call's packets. A video call can't resend them, so drop the downloads' packets instead."
       : r.p95Delay > l.goal.maxP95Delay
       ? "Too much waiting. The queue grew past the line; drop a packet before it gets there."
@@ -145,7 +201,9 @@ function showResult(l: Level, r: Result): void {
   }
   rows.push(
     ["link utilisation", `${(r.utilization * 100).toFixed(1)} % (goal ≥ ${l.goal.minUtilization * 100})`],
-    ["packets you dropped", String(r.playerDrops)],
+    net.queue instanceof Red
+      ? ["packets RED dropped early", String(net.queue.earlyDrops)]
+      : ["packets you dropped", String(r.playerDrops)],
   );
   for (const [k, v] of rows) {
     table.insertRow().append(...[k, v].map((t) => Object.assign(document.createElement("td"), { textContent: t })));
@@ -233,6 +291,7 @@ window.addEventListener("resize", resize);
 // Click (or tap) a packet in the queue to drop it.
 canvas.addEventListener("pointerdown", (e) => {
   if (phase !== "sandbox" && phase !== "playing") return;
+  if (level?.red) return; // RED's level: the algorithm drops, not you
   const rect = canvas.getBoundingClientRect();
   const layout = queueLayout(rect.height, net.queue.capacity);
   const index = packetAt(layout, net.queue.length, e.clientX - rect.left, e.clientY - rect.top);
