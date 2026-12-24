@@ -184,7 +184,7 @@ settings that win level 4 (5 to 25 packets, 2 %):
 | 8 | 120 | 119 ms / 97.5 % | 24 ms / 98.6 % | 28 ms / 98.3 % |
 | 8 | 300 | 299 ms / 99.7 % | 24 ms / 98.6 % | 27 ms / 98.9 % |
 
-Tuned for eight flows, RED loses five points of utilisation at four. CoDel
+Tuned for eight flows, RED loses four points of utilisation at four. CoDel
 never saw any of these setups and stays within a few milliseconds of the best
 everywhere. The buffer size barely matters to it, which is the whole idea.
 Where it struggles is a single Reno flow: a 5 ms target is far below this
