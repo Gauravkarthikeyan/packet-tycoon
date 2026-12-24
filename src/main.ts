@@ -4,6 +4,7 @@ import { packetAt, queueLayout } from "./layout";
 import { draw, History } from "./render";
 import { Network } from "./sim/network";
 import { DropTail } from "./sim/queue";
+import { codelFor } from "./sim/codel";
 import { Red, redFor } from "./sim/red";
 import "./style.css";
 
@@ -49,13 +50,23 @@ function fillModeSelect(): void {
 }
 fillModeSelect();
 
-/** RED is a reward: it does automatically what level 2 teaches by hand. */
+/**
+ * Smarter queues are rewards: RED does automatically what level 2 teaches by
+ * hand, and CoDel is what you get for tuning RED in level 4 (it needs no tuning).
+ */
+const QUEUE_UNLOCKS = [
+  ["red", "RED", 2],
+  ["codel", "CoDel", 4],
+] as const;
+
 function updateQueueLock(): void {
-  const red = queueSelect.querySelector<HTMLOptionElement>('option[value="red"]')!;
-  const unlocked = (best[2] ?? 0) > 0;
-  red.disabled = !unlocked;
-  red.textContent = unlocked ? "RED" : "RED (win level 2)";
-  if (!unlocked && queueSelect.value === "red") queueSelect.value = "droptail";
+  for (const [value, name, level] of QUEUE_UNLOCKS) {
+    const option = queueSelect.querySelector<HTMLOptionElement>(`option[value="${value}"]`)!;
+    const unlocked = (best[level] ?? 0) > 0;
+    option.disabled = !unlocked;
+    option.textContent = unlocked ? name : `${name} (win level ${level})`;
+    if (!unlocked && queueSelect.value === value) queueSelect.value = "droptail";
+  }
 }
 updateQueueLock();
 
@@ -71,10 +82,7 @@ function reset(): void {
       rate: 1000,
       propDelay: 20,
       ackDelay: 20,
-      queue:
-        queueSelect.value === "red"
-          ? redFor(Number(controls.buffer.value))
-          : new DropTail(Number(controls.buffer.value)),
+      queue: sandboxQueue(queueSelect.value, Number(controls.buffer.value)),
       flows: Number(controls.flows.value),
     });
     phase = "sandbox";
@@ -87,6 +95,12 @@ function reset(): void {
     el.querySelector<HTMLInputElement | HTMLSelectElement>("input, select")!.disabled = Boolean(level);
   });
   for (const [k, el] of Object.entries(controls)) $(`${k}-value`).textContent = el.value;
+}
+
+function sandboxQueue(kind: string, buffer: number) {
+  if (kind === "red") return redFor(buffer);
+  if (kind === "codel") return codelFor(buffer);
+  return new DropTail(buffer);
 }
 
 function showOverlay(title: string, body: string | Node, actions: [string, () => void][]): void {
