@@ -162,6 +162,36 @@ pass band is narrow: a low ramp and a gentle drop chance. Three stars
 are the settings in the screenshot, and played in the browser they gave 24 ms,
 98.6 % and 549 early drops.
 
+## CoDel: the one you don't tune
+
+Win level 4 and the sandbox gets [CoDel](https://www.rfc-editor.org/rfc/rfc8289)
+(Nichols and Jacobson). Level 4 is the argument for it: RED works, but only
+once someone has found the right thresholds for that buffer and that traffic.
+CoDel ignores queue length altogether. It times every packet from arrival to
+departure, and only when even the quickest wait stays above 5 ms for a whole
+100 ms does it drop, at the head of the queue, then again after
+100/√2 ms, 100/√3 ms and so on until the queue gives in. Head drop is level 2's
+finding again: the sender hears about the oldest packet's loss soonest.
+
+Same link and senders, 20 s each, CoDel at the RFC's defaults, RED at the
+settings that win level 4 (5 to 25 packets, 2 %):
+
+| Flows | Buffer | Drop-tail p95 / util | RED 5-25 p95 / util | CoDel p95 / util |
+|---:|---:|---:|---:|---:|
+| 1 | 120 | 114 ms / 98.9 % | 9 ms / 84.2 % | 6 ms / 83.9 % |
+| 4 | 120 | 119 ms / 99.5 % | 18 ms / 94.4 % | 19 ms / 97.5 % |
+| 4 | 300 | 298 ms / 99.5 % | 18 ms / 94.4 % | 18 ms / 98.4 % |
+| 8 | 120 | 119 ms / 97.5 % | 24 ms / 98.6 % | 28 ms / 98.3 % |
+| 8 | 300 | 299 ms / 99.7 % | 24 ms / 98.6 % | 27 ms / 98.9 % |
+
+Tuned for eight flows, RED loses five points of utilisation at four. CoDel
+never saw any of these setups and stays within a few milliseconds of the best
+everywhere. The buffer size barely matters to it, which is the whole idea.
+Where it struggles is a single Reno flow: a 5 ms target is far below this
+link's 40 ms round trip, so one sender's sawtooth keeps dipping below full
+speed. That's a known trade-off, and part of why fq_codel pairs it with
+per-flow queues.
+
 ## Things I found playing with it
 
 Single Reno flow, 1000 packets/s bottleneck, 40 ms round trip, so the
@@ -265,7 +295,8 @@ npm run experiments   # regenerate every table in this README
 - [x] Level 4: tune RED's thresholds instead of clicking
 - [ ] More levels (a bursty download, mixed RTTs)
 - [x] RED queue discipline (sim + tests)
-- [ ] Power-ups in the game: RED, CoDel, fair queueing
+- [x] RED and CoDel as unlockable queues in the sandbox
+- [ ] Fair queueing (fq_codel), and a level built around it
 - [ ] More senders: CUBIC, BBR-lite (good luck taming that one)
 - [ ] Mixed RTTs, bursty "Windows Update" traffic, a latency-sensitive video-call flow
 
