@@ -118,3 +118,34 @@ describe("level 3: Don't drop the call", () => {
     expect(r.passed).toBe(true);
   });
 });
+
+describe("level 4: tuning RED", () => {
+  const level4 = LEVELS.find((l) => l.id === 4)!;
+  const run = (red = level4.red) => {
+    const net = startLevel(level4, red);
+    net.run(level4.durationMs);
+    return evaluate(net, level4);
+  };
+
+  it("fails with the thresholds it ships with: the queue is allowed to grow far too long", () => {
+    const r = run();
+    expect(r.passed).toBe(false);
+    expect(r.p95Delay).toBeGreaterThan(100);
+    expect(r.utilization).toBeGreaterThan(0.99);
+  });
+
+  it("fails when RED is too eager: the senders back off and the link idles", () => {
+    const r = run({ minThreshold: 5, maxThreshold: 10, maxP: 0.1 });
+    expect(r.p95Delay).toBeLessThanOrEqual(level4.goal.maxP95Delay);
+    expect(r.utilization).toBeLessThan(level4.goal.minUtilization);
+  });
+
+  it("passes with low thresholds and a gentle drop rate, three stars at the narrow best", () => {
+    expect(run({ minThreshold: 10, maxThreshold: 30, maxP: 0.02 }).stars).toBe(1);
+    expect(run({ minThreshold: 5, maxThreshold: 25, maxP: 0.02 }).stars).toBe(3);
+  });
+
+  it("never drops by hand: every loss is RED's", () => {
+    expect(run().playerDrops).toBe(0);
+  });
+});

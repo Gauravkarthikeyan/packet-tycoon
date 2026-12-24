@@ -1,5 +1,14 @@
 import { Network } from "../sim/network";
 import { DropTail } from "../sim/queue";
+import { Red, RED_DEFAULTS } from "../sim/red";
+
+/** The three RED knobs a level lets the player turn before it starts. */
+export interface RedSettings {
+  minThreshold: number;
+  maxThreshold: number;
+  /** Drop probability as the average queue reaches maxThreshold (0..1). */
+  maxP: number;
+}
 
 export interface Level {
   id: number;
@@ -14,6 +23,11 @@ export interface Level {
   durationMs: number;
   /** Suggested game speed (simulated ms per frame); lower = more time to click. */
   speed: number;
+  /**
+   * If set, the router runs RED starting from these settings, the player tunes
+   * them before the run and can't drop packets by hand.
+   */
+  red?: RedSettings;
   goal: {
     /** 95th percentile queueing delay must stay at or below this (ms). */
     maxP95Delay: number;
@@ -64,12 +78,24 @@ export const LEVELS: readonly Level[] = [
     speed: 4,
     goal: { maxP95Delay: 40, minUtilization: 0.92, flow: 2, maxLoss: 0.01 },
   },
+  {
+    id: 4,
+    title: "Let the algorithm do it",
+    brief:
+      "Eight senders, a 300-packet buffer, and RED doing the dropping for you, set up by someone who was scared of drops: it only starts at 150 packets. You can't click this time. Set the thresholds, then watch. Too low and the senders back off until the link idles.",
+    flows: 8,
+    buffer: 300,
+    durationMs: 20_000,
+    speed: 8,
+    red: { minThreshold: 150, maxThreshold: 300, maxP: 0.02 },
+    goal: { maxP95Delay: 30, minUtilization: 0.97 },
+  },
 ];
 
-export function startLevel(level: Level): Network {
+export function startLevel(level: Level, red: RedSettings | undefined = level.red): Network {
   return new Network({
     ...LINK,
-    queue: new DropTail(level.buffer),
+    queue: red ? new Red({ ...RED_DEFAULTS, ...red, capacity: level.buffer }) : new DropTail(level.buffer),
     flows: level.flows,
     cbr: level.cbr,
   });
